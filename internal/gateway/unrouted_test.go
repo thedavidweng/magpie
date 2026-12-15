@@ -335,6 +335,35 @@ func routesOf(s *Server, model string) []Route {
 	return out
 }
 
+// Snapshot the route at the response boundary, not after the client has
+// been scheduled. A trace update following the 504 must fail every time.
+type routeAtHeader struct {
+	*httptest.ResponseRecorder
+	s      *Server
+	routes []Route
+}
+
+func (w *routeAtHeader) WriteHeader(status int) {
+	w.routes = routesOf(w.s, "probe/text")
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestUnroutedRouteFinalBeforeHeader(t *testing.T) {
+	fresh(t)
+	s := New()
+	w := &routeAtHeader{ResponseRecorder: httptest.NewRecorder(), s: s}
+	f := &inflight{start: time.Now()}
+	_, req, done := s.watchUnrouted(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), f)
+	defer done()
+	noteAsked(req.Context(), "probe/text")
+	f.unrouted.show()
+	f.unrouted.giveUp(false)
+	rs := w.routes
+	if w.Code != http.StatusGatewayTimeout || len(rs) != 1 || !rs[0].Done || rs[0].Status != w.Code || !strings.Contains(rs[0].Error, "without routing") {
+		t.Fatalf("response %d, route at WriteHeader: %+v", w.Code, rs)
+	}
+}
+
 // heyusaku6 on X: Codex thought for over ten minutes on a model served
 // through magpie, the Routing page showed nothing, and only restarting
 // both ended it. A request held before any route is begun for it shows on
