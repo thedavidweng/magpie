@@ -164,16 +164,23 @@ func (h *heldWriter) FlushError() error {
 // Unwrap is for http.ResponseController's deadlines.
 func (h *heldWriter) Unwrap() http.ResponseWriter { return h.w }
 
-// answer writes magpie's own reply, whole, unless the handler began one.
-// Its length is said, so the client has all of it while the handler may
-// still be held: a reply of no length ends only when the handler does.
-func (h *heldWriter) answer(proto provider.Protocol, status int, msg string) bool {
+// claim reserves the reply unless the handler has already started one.
+// The handler's writes go nowhere after this, even before send runs.
+func (h *heldWriter) claim() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.wrote || h.gaveUp {
 		return false
 	}
 	h.gaveUp = true
+	return true
+}
+
+// send writes the reply reserved by claim. Its length is said, so the
+// client has all of it while the handler may still be held.
+func (h *heldWriter) send(proto provider.Protocol, status int, msg string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	rec := httptest.NewRecorder()
 	writeError(rec, proto, status, msg)
 	out := h.w.Header()
@@ -185,7 +192,6 @@ func (h *heldWriter) answer(proto provider.Protocol, status int, msg string) boo
 	h.w.WriteHeader(status)
 	h.w.Write(rec.Body.Bytes())
 	_ = http.NewResponseController(h.w).Flush()
-	return true
 }
 
 // unroutedHold is one watched request's watch: the route that shows it
@@ -542,7 +548,7 @@ func (u *unroutedHold) giveUp(unknown bool) {
 	case u.masking.Load() > 0:
 		where = " masking it"
 	}
-	if !u.w.answer(unroutedProto(u.r.URL.Path), http.StatusGatewayTimeout, msg) {
+	if !u.w.claim() {
 		f.mu.Unlock()
 		return // the handler is answering
 	}
@@ -551,10 +557,13 @@ func (u *unroutedHold) giveUp(unknown bool) {
 		u.showLocked()
 	}
 	shown := u.shown
-	f.mu.Unlock()
+	// A client can inspect Routing as soon as the 504 is sent. Keep f.mu
+	// until send completes so the handler cannot return in the meantime.
 	u.s.trace.update(shown, func(r *Route) {
 		r.Done, r.Status, r.Error, r.Millis = true, http.StatusGatewayTimeout, msg, time.Since(r.Time).Milliseconds()
 	})
+	u.w.send(unroutedProto(u.r.URL.Path), http.StatusGatewayTimeout, msg)
+	f.mu.Unlock()
 	// the report is taken while it is still held: once its context ends,
 	// what held it lets go, and the stacks would show it gone
 	asked, _ := u.asked.Load().(string)
