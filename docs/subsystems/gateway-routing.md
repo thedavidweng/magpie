@@ -363,7 +363,8 @@ recorded as a prediction failure (`noPrediction`).
   With no route and nothing written, it is answered 504 in its client's
   protocol, whole (`Content-Length`, `Connection: close`) so the client
   has it while the handler may still be held; its context ends with
-  `errUnrouted`, its route ends with the error, and the log has every
+  `errUnrouted`. Its route is marked done with the error before the 504
+  headers are written. The report still follows the reply. The log has every
   goroutine's stack (at most once in 10 minutes). The handler's writes go
   through `heldWriter`, and nowhere once magpie has answered for it.
   The desktop app's log goes only to stderr, which its user can't reach
@@ -383,7 +384,8 @@ recorded as a prediction failure (`noPrediction`).
   in the app, Open Folder (`POST /api/gateway/held/reveal`). The 504 and
   the log line say where it is. `TestUnroutedHeldReportSaved`,
   `TestHeldReportsKeptAndNamed`, `routing-held-report.test.cjs`.
-  `TestUnroutedRequestShownThenAnswered`, `TestUnroutedShownGivesWayToItsRoute`,
+  `TestUnroutedRouteFinalBeforeHeader`, `TestUnroutedRequestShownThenAnswered`,
+  `TestUnroutedShownGivesWayToItsRoute`,
   `TestUnroutedUnknownHoldAnsweredSooner`, `TestUnroutedSlowBodyNotCutOff`,
   `TestUnroutedMaskingNotCutOff`, `TestUnroutedSlotWaitNotCutOff`,
   `TestUnroutedMostLeavesOutMasking`, `TestMaskingModelWaitNotCutOffAtMost`.
